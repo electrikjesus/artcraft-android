@@ -25,6 +25,10 @@ ANDROID_ABIS=arm64-v8a,x86_64 APK_ABI_MODE=split ./build-launcher.sh
 
 # Same knobs for suite apps
 ANDROID_ABIS=x86_64 ./build.sh -papercraft
+
+# Matrix: keep going after individual failures (--fifo), then build a
+# launcher whose catalog only lists apps that succeeded/skipped.
+ANDROID_ABIS=x86_64 ./scripts/build_all_apps.sh --fifo --with-launcher
 ```
 
 ## Outputs
