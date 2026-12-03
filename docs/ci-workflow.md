@@ -59,16 +59,22 @@ flowchart TD
    Allows manual runs from the GitHub Actions UI with custom parameters:
    - `apps`: Specific apps to build (comma or space separated, e.g. `wordcraft, filmcraft`; or `all` to build everything).
    - `build_launcher`: Boolean checkbox to build the ArtCraft Launcher APK (default: `true`).
+   - `abi_target`: Dropdown — `arm64-v8a` (default), `x86_64`, or `arm64-v8a,x86_64`.
+   - `apk_abi_mode`: Dropdown — `universal` or `split` (multi-ABI packaging).
+   - `build_strategy`: Dropdown — `matrix` (parallel jobs) or `fifo` (one runner, `scripts/build_all_apps.sh --fifo`, continue on failure).
    - `mode`: `release` (default, optimized) or `debug` (faster build, larger binary).
    - `source_version`: `stable` (default, latest release tags) or `main` (bleeding-edge rolling upstream commits).
    - `release_build`: Android release build number for repeat builds of the same version.
+   - `publish_release` + `release_tag`: Publish a GitHub Release from the manual run (e.g. tag `x86-v0.7.2`). Partial success is allowed for non-arm64 / fifo runs.
+4. **ABI release tags:** Pushing `x86-*` or `bliss-*` tags builds `x86_64` and publishes a prerelease with whatever APKs succeeded.
 
 ### Execution Lifecycle
 A preliminary `prepare` job dynamically evaluates inputs and commit messages before spinning up build runners:
-1. `prepare`: Parses inputs or commit message directives, outputs a dynamic matrix JSON array (`apps`), `has_apps`, and `build_launcher`.
-2. `build`: Matrix jobs run only for the target apps selected by `prepare`.
-3. `build-launcher`: Runs only if requested (`build_launcher == 'true'`).
-4. `bundle`: Downloads and bundles all built APKs into `artcraft-all-apks`.
+1. `prepare`: Parses inputs or commit message directives, outputs a dynamic matrix JSON array (`apps`), `has_apps` / `fifo_has_apps`, ABI knobs, and `build_launcher`.
+2. `build`: Matrix jobs run only for the target apps selected by `prepare` when `build_strategy=matrix`.
+3. `build-fifo`: Single-runner suite build when `build_strategy=fifo`.
+4. `build-launcher`: Runs only if requested (`build_launcher == 'true'`) and strategy is not `fifo` (fifo uses `--with-launcher`).
+5. `bundle`: Downloads and bundles all built APKs into `artcraft-all-apks` (and optional release publish).
 
 ### Concurrency Control
 ```yaml

@@ -31,6 +31,20 @@ ANDROID_ABIS=x86_64 ./build.sh -papercraft
 ANDROID_ABIS=x86_64 ./scripts/build_all_apps.sh --fifo --with-launcher
 ```
 
+## GitHub Actions
+
+`Build APKs` (`workflow_dispatch`) exposes dropdowns:
+
+| Input | Meaning |
+|-------|---------|
+| `abi_target` | `arm64-v8a` (default), `x86_64`, or both |
+| `apk_abi_mode` | `universal` or `split` when multiple ABIs |
+| `build_strategy` | `matrix` (parallel jobs) or `fifo` (`scripts/build_all_apps.sh --fifo`) |
+| `publish_release` + `release_tag` | Publish a GitHub Release from the manual run (e.g. `x86-v0.7.2`) |
+
+Pushing tags `x86-*` / `bliss-*` also builds `x86_64` and publishes a prerelease.
+Note: `workflow_dispatch` input UI is taken from the workflow file on the **default branch**.
+
 ## Outputs
 
 - `…-arm64-v8a.apk` — single-ABI arm64
