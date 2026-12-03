@@ -31,6 +31,13 @@ Options:
   --noupdate          Skip checking for and downloading newer source
   -h, --help          Show this help
 
+ABI / packaging (env):
+  ANDROID_ABIS=arm64-v8a              Default (upstream parity)
+  ANDROID_ABIS=x86_64                 Bliss OS / x86_64 emulator
+  ANDROID_ABIS=arm64-v8a,x86_64       Multi-ABI (see APK_ABI_MODE)
+  APK_ABI_MODE=universal              One fat APK (default when multiple ABIs)
+  APK_ABI_MODE=split                  One APK per ABI
+
 App names:
   photocraft vectorcraft filmcraft lightcraft pdfcraft effectcraft
   designcraft figcraft wordcraft soundcraft deckcraft cadcraft gridcraft

@@ -233,6 +233,14 @@ android {{
         // builds: (1 << 24) | major << 16 | minor << 8 | patch.
         versionCode {code}
         versionName '{_groovy(version)}'
+        // ANDROID_ABIS=arm64-v8a,x86_64 (comma-separated). Empty → package every ABI present under jniLibs.
+        ndk {{
+            def abiEnv = System.getenv('ANDROID_ABIS') ?: 'arm64-v8a'
+            def abis = abiEnv.split(',').collect {{ it.trim() }}.findAll {{ it }}
+            if (!abis.isEmpty()) {{
+                abiFilters (*abis)
+            }}
+        }}
     }}
 
     sourceSets {{

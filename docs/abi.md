@@ -1,0 +1,44 @@
+# Android ABI builds
+
+ArtCraft Android historically shipped **arm64-v8a only**. This fork adds optional
+**x86_64** and multi-ABI packaging for Bliss OS / emulators while keeping the
+default arm64 behavior for upstream-compatible releases.
+
+## Environment
+
+| Variable | Default | Meaning |
+|----------|---------|---------|
+| `ANDROID_ABIS` | `arm64-v8a` | Comma-separated NDK ABIs: `arm64-v8a`, `x86_64` |
+| `APK_ABI_MODE` | `universal` | `universal` = one fat APK; `split` = one APK per ABI |
+
+## Examples
+
+```bash
+# Bliss OS / x86_64 tablet (local test)
+ANDROID_ABIS=x86_64 ./build-launcher.sh
+
+# Fat APK with both ABIs
+ANDROID_ABIS=arm64-v8a,x86_64 ./build-launcher.sh
+
+# Separate APKs for a release matrix
+ANDROID_ABIS=arm64-v8a,x86_64 APK_ABI_MODE=split ./build-launcher.sh
+
+# Same knobs for suite apps
+ANDROID_ABIS=x86_64 ./build.sh -papercraft
+```
+
+## Outputs
+
+- `…-arm64-v8a.apk` — single-ABI arm64
+- `…-x86_64.apk` — single-ABI x86_64
+- `…-universal.apk` — fat APK when multiple ABIs + `APK_ABI_MODE=universal`
+
+Launcher copies also land as `output/Artcraft-launcher.apk` (primary) and
+`output/Artcraft-launcher-<abi>.apk` when building multi/split.
+
+## Notes
+
+- Requires `rustup target add aarch64-linux-android` and/or `x86_64-linux-android`.
+- Embedded FFmpeg (`lib/ffmpeg_android.sh`) is still arm64-oriented; video apps on
+  x86_64 may need a follow-up to cross-compile ffmpeg for `x86_64-linux-android`.
+- Default with no `ANDROID_ABIS` remains arm64-only for PR compatibility with upstream.

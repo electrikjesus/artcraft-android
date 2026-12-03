@@ -2688,7 +2688,8 @@ android_logger = "0.15"
 [package.metadata.android]
 package = "{package_name}"
 apk_name = "{apk_basename}"
-build_targets = ["aarch64-linux-android"]
+# Default arm64; local/CI can regenerate with x86_64 via ANDROID_ABIS / cargo-ndk -t.
+build_targets = ["aarch64-linux-android", "x86_64-linux-android"]
 resources = "res"
 {java_sources}
 [package.metadata.android.sdk]

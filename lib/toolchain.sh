@@ -293,9 +293,9 @@ init_toolchain() {
     echo "Platform: android-$TARGET_SDK"
     echo "Build Tools: $BUILD_TOOLS"
     echo "NDK: $NDK"
-    if command -v rustup >/dev/null 2>&1 && ! rustup target list --installed | grep -qx 'aarch64-linux-android'; then
-        fail "Rust target is missing. Install it once with: rustup target add aarch64-linux-android"
-    fi
+    # shellcheck source=abi.sh
+    source "$ROOT/lib/abi.sh"
+    artcraft_ensure_rust_android_targets || fail "Required Rust Android target(s) missing for ANDROID_ABIS=${ANDROID_ABIS:-arm64-v8a}"
     
     # Compilation profile optimizations: fast builds, low memory consumption on 2-vCPU / 4GB RAM machines,
     # and stripping leftover debug symbols to keep APK sizes minimal without slow link-time optimization (ThinLTO).
@@ -309,5 +309,8 @@ init_toolchain() {
     export GIT_LFS_SKIP_SMUDGE=1
     git config --global core.quotePath false 2>/dev/null || true
     # Ensure bindgen and clang use versioned target triples on NDK 27+ / 30+.
-    export BINDGEN_EXTRA_CLANG_ARGS="--target=aarch64-linux-android28 ${BINDGEN_EXTRA_CLANG_ARGS:-}"
+    local bindgen_t
+    bindgen_t="$(artcraft_bindgen_clang_target)"
+    export BINDGEN_EXTRA_CLANG_ARGS="--target=${bindgen_t} ${BINDGEN_EXTRA_CLANG_ARGS:-}"
+    echo "ABIs: $(artcraft_normalize_abis | paste -sd, -) (mode=$(artcraft_abi_mode))"
 }

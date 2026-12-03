@@ -103,8 +103,18 @@ build_native_library() {
         fi
     fi
 
+    # shellcheck source=abi.sh
+    source "$ROOT/lib/abi.sh"
+    local -a build_abis
+    mapfile -t build_abis < <(artcraft_normalize_abis)
+    local ndk_targets=()
+    local abi
+    for abi in "${build_abis[@]}"; do
+        ndk_targets+=(-t "$abi")
+    done
+
     export RUST_FONTCONFIG_DLOPEN=1
-    echo "  -> building the native library with cargo-ndk (arm64-v8a, API $MIN_SDK)"
+    echo "  -> building the native library with cargo-ndk (${build_abis[*]}, API $MIN_SDK)"
     rm -rf "$ANDROID_DIR/jniLibs"
 
     # For apps using path dependencies from workspace root
@@ -121,65 +131,62 @@ build_native_library() {
         local ndk_package="$APP-android"
         local ndk_manifest="$ROOT/$SRC/Cargo.toml"
         if [[ "$MODE" == "release" ]]; then
-            if ! cargo ndk -t arm64-v8a -P "$MIN_SDK" -o "$ANDROID_DIR/jniLibs" --manifest-path "$ndk_manifest" build --release $ndk_jobs -p "$ndk_package" 2>&1 | tee "$ROOT/$LOG"; then
+            if ! cargo ndk "${ndk_targets[@]}" -P "$MIN_SDK" -o "$ANDROID_DIR/jniLibs" --manifest-path "$ndk_manifest" build --release $ndk_jobs -p "$ndk_package" 2>&1 | tee "$ROOT/$LOG"; then
                 fail "Release native build failed. Log: $ROOT/$LOG"
             fi
         else
-            if ! cargo ndk -t arm64-v8a -P "$MIN_SDK" -o "$ANDROID_DIR/jniLibs" --manifest-path "$ndk_manifest" build $ndk_jobs -p "$ndk_package" 2>&1 | tee "$ROOT/$LOG"; then
+            if ! cargo ndk "${ndk_targets[@]}" -P "$MIN_SDK" -o "$ANDROID_DIR/jniLibs" --manifest-path "$ndk_manifest" build $ndk_jobs -p "$ndk_package" 2>&1 | tee "$ROOT/$LOG"; then
                 fail "Debug native build failed. Log: $ROOT/$LOG"
             fi
         fi
     else
         if [[ "$MODE" == "release" ]]; then
-            if ! cargo ndk -t arm64-v8a -P "$MIN_SDK" -o "$ANDROID_DIR/jniLibs" build --release $ndk_jobs 2>&1 | tee "$ROOT/$LOG"; then
+            if ! cargo ndk "${ndk_targets[@]}" -P "$MIN_SDK" -o "$ANDROID_DIR/jniLibs" build --release $ndk_jobs 2>&1 | tee "$ROOT/$LOG"; then
                 fail "Release native build failed. Log: $ROOT/$LOG"
             fi
         else
-            if ! cargo ndk -t arm64-v8a -P "$MIN_SDK" -o "$ANDROID_DIR/jniLibs" build $ndk_jobs 2>&1 | tee "$ROOT/$LOG"; then
+            if ! cargo ndk "${ndk_targets[@]}" -P "$MIN_SDK" -o "$ANDROID_DIR/jniLibs" build $ndk_jobs 2>&1 | tee "$ROOT/$LOG"; then
                 fail "Debug native build failed. Log: $ROOT/$LOG"
             fi
         fi
     fi
 
-    # Bundle libc++_shared.so if needed
+    # Bundle libc++_shared.so per ABI if needed
     local needs_libcxx
     needs_libcxx="$(find "$ANDROID_DIR/jniLibs" -name "*.so" -exec readelf -d {} + 2>/dev/null | grep 'Shared library: \[libc++_shared\.so\]' || true)"
     if [[ -n "$needs_libcxx" ]]; then
-        echo "  -> bundling libc++_shared.so from NDK..."
-        local libcxx="$NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so"
-        if [[ -f "$libcxx" ]]; then
-            mkdir -p "$ANDROID_DIR/jniLibs/arm64-v8a"
-            cp -f "$libcxx" "$ANDROID_DIR/jniLibs/arm64-v8a/libc++_shared.so"
-        else
-            echo "  -> WARNING: the NDK has no libc++_shared.so; the app will not start" >&2
-        fi
+        echo "  -> bundling libc++_shared.so from NDK for ${build_abis[*]}..."
+        local libcxx
+        for abi in "${build_abis[@]}"; do
+            if libcxx="$(artcraft_abi_libcxx "$NDK" "$abi")"; then
+                mkdir -p "$ANDROID_DIR/jniLibs/$abi"
+                cp -f "$libcxx" "$ANDROID_DIR/jniLibs/$abi/libc++_shared.so"
+            else
+                echo "  -> WARNING: NDK has no libc++_shared.so for $abi; that ABI may not start" >&2
+            fi
+        done
     fi
 }
 
-package_and_sign_apk() {
-    local gradle_jdk
-    gradle_jdk="$(find_gradle_jdk || true)"
-    if [[ -z "$gradle_jdk" ]]; then
-        echo "  -> no JDK 17-23 found; downloading Temurin JDK 21 into .cache/jdk"
-        gradle_jdk="$(bootstrap_gradle_jdk)"
-    fi
-    echo "  -> Gradle JDK: $gradle_jdk"
-
-    local gradle_task gradle_variant final_apk
+_artcraft_run_gradle_apk() {
+    # Args: gradle_jdk abi_filter_csv final_apk_path
+    local gradle_jdk="$1"
+    local abi_csv="$2"
+    local final_apk="$3"
+    local gradle_task gradle_variant
     if [[ "$MODE" == "release" ]]; then
         gradle_task="assembleRelease"
         gradle_variant="release"
-        final_apk="$ROOT/output/$APP-$APP_VERSION.apk"
     else
         gradle_task="assembleDebug"
         gradle_variant="debug"
-        final_apk="$ROOT/output/$APP-$APP_VERSION-debug.apk"
     fi
 
-    echo "  -> packaging and signing with Gradle ($gradle_task)"
+    echo "  -> packaging and signing with Gradle ($gradle_task, ABIs=$abi_csv)"
     (
         cd "$ANDROID_DIR/android" && \
         JAVA_HOME="$gradle_jdk" \
+        ANDROID_ABIS="$abi_csv" \
         ARTCRAFT_KEYSTORE="$KEY" \
         ARTCRAFT_KEYSTORE_PASSWORD="$KEY_PASSWORD" \
         ARTCRAFT_KEY_ALIAS="$KEY_ALIAS" \
@@ -201,17 +208,76 @@ package_and_sign_apk() {
         fail "Gradle reported success but the APK artifact was not found. Log: $ROOT/$LOG"
     }
     cp -f "$built_apk" "${final_apk}.tmp" && mv -f "${final_apk}.tmp" "$final_apk"
-
-    say 7 "Verifying the Android file bridge and signature in the built APK..."
     verify_apk_signature "$final_apk"
     verify_android_bridge "$APP" "$built_apk"
+    echo "APK: $final_apk"
+    echo "Size: $(du -h "$final_apk" | awk '{print $1}')"
+    echo "SHA-256: $(sha256sum "$final_apk" | awk '{print $1}')"
+}
+
+package_and_sign_apk() {
+    # shellcheck source=abi.sh
+    source "$ROOT/lib/abi.sh"
+    local -a build_abis
+    mapfile -t build_abis < <(artcraft_normalize_abis)
+    local abi_mode
+    abi_mode="$(artcraft_abi_mode)"
+
+    local gradle_jdk
+    gradle_jdk="$(find_gradle_jdk || true)"
+    if [[ -z "$gradle_jdk" ]]; then
+        echo "  -> no JDK 17-23 found; downloading Temurin JDK 21 into .cache/jdk"
+        gradle_jdk="$(bootstrap_gradle_jdk)"
+    fi
+    echo "  -> Gradle JDK: $gradle_jdk"
+
+    local base_name suffix final_apk
+    if [[ "$MODE" == "release" ]]; then
+        base_name="$ROOT/output/$APP-$APP_VERSION"
+    else
+        base_name="$ROOT/output/$APP-$APP_VERSION-debug"
+    fi
+
+    say 7 "Verifying the Android file bridge and signature in the built APK..."
+
+    if [[ "$abi_mode" == "split" && "${#build_abis[@]}" -gt 1 ]]; then
+        local abi stash="$ANDROID_DIR/.jniLibs-all-abis"
+        rm -rf "$stash"
+        cp -a "$ANDROID_DIR/jniLibs" "$stash"
+        for abi in "${build_abis[@]}"; do
+            rm -rf "$ANDROID_DIR/jniLibs"
+            mkdir -p "$ANDROID_DIR/jniLibs"
+            cp -a "$stash/$abi" "$ANDROID_DIR/jniLibs/$abi"
+            final_apk="${base_name}-${abi}.apk"
+            _artcraft_run_gradle_apk "$gradle_jdk" "$abi" "$final_apk"
+        done
+        rm -rf "$ANDROID_DIR/jniLibs"
+        mv "$stash" "$ANDROID_DIR/jniLibs"
+    else
+        suffix="$(artcraft_abi_apk_suffix "${build_abis[@]}")"
+        # Keep legacy un-suffixed name when building the historical arm64-only default.
+        if [[ "$suffix" == "arm64-v8a" && "${#build_abis[@]}" -eq 1 && -z "${ANDROID_ABIS:-}" ]]; then
+            final_apk="${base_name}.apk"
+        else
+            final_apk="${base_name}-${suffix}.apk"
+            # Also write the legacy path for single arm64 when ANDROID_ABIS is set explicitly.
+            if [[ "$suffix" == "arm64-v8a" ]]; then
+                :
+            fi
+        fi
+        local abi_csv
+        abi_csv="$(IFS=,; echo "${build_abis[*]}")"
+        _artcraft_run_gradle_apk "$gradle_jdk" "$abi_csv" "$final_apk"
+        # Compatibility copy for consumers that expect the unsuffixed name.
+        if [[ "$suffix" == "arm64-v8a" && "$final_apk" != "${base_name}.apk" ]]; then
+            cp -f "$final_apk" "${base_name}.apk"
+        fi
+    fi
 
     say 8 "Build succeeded."
     echo "App: $TITLE"
     echo "Mode: $MODE"
-    echo "APK: $final_apk"
-    echo "Size: $(du -h "$final_apk" | awk '{print $1}')"
-    echo "SHA-256: $(sha256sum "$final_apk" | awk '{print $1}')"
+    echo "ABIs: ${build_abis[*]} ($abi_mode)"
     echo "Log: $ROOT/$LOG"
     echo
     echo "This is a locally signed build. Keep keys/artcraft-builder.jks for compatible future updates."
