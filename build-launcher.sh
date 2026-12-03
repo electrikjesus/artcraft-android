@@ -12,21 +12,28 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$SCRIPT_DIR"
 # shellcheck disable=SC1091
 source "$SCRIPT_DIR/lib/abi.sh"
+# shellcheck disable=SC1091
+source "$SCRIPT_DIR/lib/toolchain.sh"
 
 LAUNCHER_DIR="$SCRIPT_DIR/launcher/apps/artcraft-launcher-android"
 OUT_DIR="$SCRIPT_DIR/output"
 
-export ANDROID_HOME="${ANDROID_HOME:-$SCRIPT_DIR/android-sdk}"
-export ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-$ANDROID_HOME/ndk/27.2.12479018}"
 export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}"
+# TITLE is referenced by check_cargo_ndk messaging
+TITLE="${TITLE:-ArtCraft Launcher}"
+
+# Discover or bootstrap SDK/NDK into $ROOT/android-sdk (same path as suite builds).
+init_toolchain
 
 mapfile -t BUILD_ABIS < <(artcraft_normalize_abis)
 ABI_MODE="$(artcraft_abi_mode)"
 
 cd "$LAUNCHER_DIR"
 PROFILE="${PROFILE:-release}" RELEASE_BUILD="${RELEASE_BUILD:-0}" \
+    ANDROID_HOME="$ANDROID_HOME" ANDROID_NDK_HOME="$ANDROID_NDK_HOME" \
     ANDROID_ABIS="${ANDROID_ABIS:-arm64-v8a}" APK_ABI_MODE="$ABI_MODE" \
     ./build.sh
 
