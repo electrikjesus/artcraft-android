@@ -327,17 +327,29 @@ jobs:
           ARTCRAFT_KEY_ALIAS: ${{ secrets.ARTCRAFT_KEY_ALIAS || secrets.KEY_ALIAS }}
           ARTCRAFT_KEY_PASSWORD: ${{ secrets.ARTCRAFT_KEY_PASSWORD || secrets.KEY_PASSWORD || secrets.ARTCRAFT_KEYSTORE_PASSWORD || secrets.KEYSTORE_PASSWORD }}
         run: |
+          mkdir -p keys
+          chmod 700 keys
           if [ -n "$ARTCRAFT_KEYSTORE_BASE64" ]; then
-            mkdir -p keys
             echo "$ARTCRAFT_KEYSTORE_BASE64" | base64 -d > keys/artcraft-builder.jks
-            # Keep the password shipped with the checked-in keystore when no secret password is
-            # configured; overwriting it with "android" would make every release unsigned.
-            if [ -n "$ARTCRAFT_KEYSTORE_PASSWORD" ]; then
-              echo "$ARTCRAFT_KEYSTORE_PASSWORD" > keys/.keystore-password
-            fi
-            chmod 700 keys
-            chmod 600 keys/artcraft-builder.jks keys/.keystore-password
+            chmod 600 keys/artcraft-builder.jks
           fi
+          if [ -n "$ARTCRAFT_KEYSTORE_PASSWORD" ]; then
+            printf '%s\n' "$ARTCRAFT_KEYSTORE_PASSWORD" > keys/.keystore-password
+            chmod 600 keys/.keystore-password
+          fi
+          # If the workflow exports ARTCRAFT_KEYSTORE but leaves the password secret
+          # empty, Gradle gets an empty storepass. Prefer the on-disk password file.
+          if [ -f keys/artcraft-builder.jks ]; then
+            echo "ARTCRAFT_KEYSTORE=$GITHUB_WORKSPACE/keys/artcraft-builder.jks" >> "$GITHUB_ENV"
+          fi
+          if [ -z "${ARTCRAFT_KEYSTORE_PASSWORD:-}" ] && [ -f keys/.keystore-password ]; then
+            echo "ARTCRAFT_KEYSTORE_PASSWORD=$(<keys/.keystore-password)" >> "$GITHUB_ENV"
+            echo "ARTCRAFT_KEY_PASSWORD=$(<keys/.keystore-password)" >> "$GITHUB_ENV"
+          elif [ -n "${ARTCRAFT_KEYSTORE_PASSWORD:-}" ]; then
+            echo "ARTCRAFT_KEYSTORE_PASSWORD=$ARTCRAFT_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+            echo "ARTCRAFT_KEY_PASSWORD=${ARTCRAFT_KEY_PASSWORD:-$ARTCRAFT_KEYSTORE_PASSWORD}" >> "$GITHUB_ENV"
+          fi
+          echo "ARTCRAFT_KEY_ALIAS=${ARTCRAFT_KEY_ALIAS:-artcraftbuilder}" >> "$GITHUB_ENV"
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -446,10 +458,7 @@ jobs:
           CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
           CARGO_PROFILE_RELEASE_LTO: "off"
           CARGO_PROFILE_RELEASE_DEBUG: "false"
-          ARTCRAFT_KEYSTORE: ${{ hashFiles('keys/artcraft-builder.jks') != '' && format('{0}/keys/artcraft-builder.jks', github.workspace) || '' }}
-          ARTCRAFT_KEYSTORE_PASSWORD: ${{ secrets.ARTCRAFT_KEYSTORE_PASSWORD || secrets.KEYSTORE_PASSWORD }}
-          ARTCRAFT_KEY_ALIAS: ${{ secrets.ARTCRAFT_KEY_ALIAS || secrets.KEY_ALIAS }}
-          ARTCRAFT_KEY_PASSWORD: ${{ secrets.ARTCRAFT_KEY_PASSWORD || secrets.KEY_PASSWORD || secrets.ARTCRAFT_KEYSTORE_PASSWORD || secrets.KEYSTORE_PASSWORD }}
+          # Signing via Restore Signing Keystore -> GITHUB_ENV (do not pass empty secrets here).
         run: |
           mkdir -p logs output
           rm -f output/*.apk output/*.tmp
@@ -558,15 +567,27 @@ jobs:
           ARTCRAFT_KEY_ALIAS: ${{ secrets.ARTCRAFT_KEY_ALIAS || secrets.KEY_ALIAS }}
           ARTCRAFT_KEY_PASSWORD: ${{ secrets.ARTCRAFT_KEY_PASSWORD || secrets.KEY_PASSWORD || secrets.ARTCRAFT_KEYSTORE_PASSWORD || secrets.KEYSTORE_PASSWORD }}
         run: |
+          mkdir -p keys
+          chmod 700 keys
           if [ -n "$ARTCRAFT_KEYSTORE_BASE64" ]; then
-            mkdir -p keys
             echo "$ARTCRAFT_KEYSTORE_BASE64" | base64 -d > keys/artcraft-builder.jks
-            if [ -n "$ARTCRAFT_KEYSTORE_PASSWORD" ]; then
-              echo "$ARTCRAFT_KEYSTORE_PASSWORD" > keys/.keystore-password
-            fi
-            chmod 700 keys
-            chmod 600 keys/artcraft-builder.jks keys/.keystore-password 2>/dev/null || true
+            chmod 600 keys/artcraft-builder.jks
           fi
+          if [ -n "$ARTCRAFT_KEYSTORE_PASSWORD" ]; then
+            printf '%s\n' "$ARTCRAFT_KEYSTORE_PASSWORD" > keys/.keystore-password
+            chmod 600 keys/.keystore-password
+          fi
+          if [ -f keys/artcraft-builder.jks ]; then
+            echo "ARTCRAFT_KEYSTORE=$GITHUB_WORKSPACE/keys/artcraft-builder.jks" >> "$GITHUB_ENV"
+          fi
+          if [ -z "${ARTCRAFT_KEYSTORE_PASSWORD:-}" ] && [ -f keys/.keystore-password ]; then
+            echo "ARTCRAFT_KEYSTORE_PASSWORD=$(<keys/.keystore-password)" >> "$GITHUB_ENV"
+            echo "ARTCRAFT_KEY_PASSWORD=$(<keys/.keystore-password)" >> "$GITHUB_ENV"
+          elif [ -n "${ARTCRAFT_KEYSTORE_PASSWORD:-}" ]; then
+            echo "ARTCRAFT_KEYSTORE_PASSWORD=$ARTCRAFT_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+            echo "ARTCRAFT_KEY_PASSWORD=${ARTCRAFT_KEY_PASSWORD:-$ARTCRAFT_KEYSTORE_PASSWORD}" >> "$GITHUB_ENV"
+          fi
+          echo "ARTCRAFT_KEY_ALIAS=${ARTCRAFT_KEY_ALIAS:-artcraftbuilder}" >> "$GITHUB_ENV"
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -621,10 +642,7 @@ jobs:
       - name: Run build_all_apps.sh --fifo
         env:
           BUILD_SOURCE: ${{ inputs.source_version || 'stable' }}
-          ARTCRAFT_KEYSTORE: ${{ hashFiles('keys/artcraft-builder.jks') != '' && format('{0}/keys/artcraft-builder.jks', github.workspace) || '' }}
-          ARTCRAFT_KEYSTORE_PASSWORD: ${{ secrets.ARTCRAFT_KEYSTORE_PASSWORD || secrets.KEYSTORE_PASSWORD }}
-          ARTCRAFT_KEY_ALIAS: ${{ secrets.ARTCRAFT_KEY_ALIAS || secrets.KEY_ALIAS }}
-          ARTCRAFT_KEY_PASSWORD: ${{ secrets.ARTCRAFT_KEY_PASSWORD || secrets.KEY_PASSWORD || secrets.ARTCRAFT_KEYSTORE_PASSWORD || secrets.KEYSTORE_PASSWORD }}
+          # Signing via Restore Signing Keystore -> GITHUB_ENV
         run: |
           mkdir -p logs output
           ARGS=(--fifo)
@@ -668,9 +686,16 @@ jobs:
 
   build-launcher:
     name: Build ArtCraft Launcher
-    needs: [prepare]
-    # fifo strategy builds the launcher inside build_all_apps.sh --with-launcher
-    if: needs.prepare.outputs.build_launcher == 'true' && needs.prepare.outputs.build_strategy != 'fifo'
+    needs: [prepare, build, build-fifo]
+    # After suite APKs finish so the catalog can list only apps that built.
+    # fifo strategy builds the launcher inside build_all_apps.sh --with-launcher.
+    if: >-
+      always() &&
+      needs.prepare.result == 'success' &&
+      needs.prepare.outputs.build_launcher == 'true' &&
+      needs.prepare.outputs.build_strategy != 'fifo' &&
+      (needs.build.result == 'success' || needs.build.result == 'failure' || needs.build.result == 'skipped') &&
+      (needs.build-fifo.result == 'success' || needs.build-fifo.result == 'failure' || needs.build-fifo.result == 'skipped')
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
@@ -690,17 +715,27 @@ jobs:
           ARTCRAFT_KEY_ALIAS: ${{ secrets.ARTCRAFT_KEY_ALIAS || secrets.KEY_ALIAS }}
           ARTCRAFT_KEY_PASSWORD: ${{ secrets.ARTCRAFT_KEY_PASSWORD || secrets.KEY_PASSWORD || secrets.ARTCRAFT_KEYSTORE_PASSWORD || secrets.KEYSTORE_PASSWORD }}
         run: |
+          mkdir -p keys
+          chmod 700 keys
           if [ -n "$ARTCRAFT_KEYSTORE_BASE64" ]; then
-            mkdir -p keys
             echo "$ARTCRAFT_KEYSTORE_BASE64" | base64 -d > keys/artcraft-builder.jks
-            # Keep the password shipped with the checked-in keystore when no secret password is
-            # configured; overwriting it with "android" would make every release unsigned.
-            if [ -n "$ARTCRAFT_KEYSTORE_PASSWORD" ]; then
-              echo "$ARTCRAFT_KEYSTORE_PASSWORD" > keys/.keystore-password
-            fi
-            chmod 700 keys
-            chmod 600 keys/artcraft-builder.jks keys/.keystore-password
+            chmod 600 keys/artcraft-builder.jks
           fi
+          if [ -n "$ARTCRAFT_KEYSTORE_PASSWORD" ]; then
+            printf '%s\n' "$ARTCRAFT_KEYSTORE_PASSWORD" > keys/.keystore-password
+            chmod 600 keys/.keystore-password
+          fi
+          if [ -f keys/artcraft-builder.jks ]; then
+            echo "ARTCRAFT_KEYSTORE=$GITHUB_WORKSPACE/keys/artcraft-builder.jks" >> "$GITHUB_ENV"
+          fi
+          if [ -z "${ARTCRAFT_KEYSTORE_PASSWORD:-}" ] && [ -f keys/.keystore-password ]; then
+            echo "ARTCRAFT_KEYSTORE_PASSWORD=$(<keys/.keystore-password)" >> "$GITHUB_ENV"
+            echo "ARTCRAFT_KEY_PASSWORD=$(<keys/.keystore-password)" >> "$GITHUB_ENV"
+          elif [ -n "${ARTCRAFT_KEYSTORE_PASSWORD:-}" ]; then
+            echo "ARTCRAFT_KEYSTORE_PASSWORD=$ARTCRAFT_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+            echo "ARTCRAFT_KEY_PASSWORD=${ARTCRAFT_KEY_PASSWORD:-$ARTCRAFT_KEYSTORE_PASSWORD}" >> "$GITHUB_ENV"
+          fi
+          echo "ARTCRAFT_KEY_ALIAS=${ARTCRAFT_KEY_ALIAS:-artcraftbuilder}" >> "$GITHUB_ENV"
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -758,16 +793,51 @@ jobs:
           echo "BINDGEN_EXTRA_CLANG_ARGS=--target=$BINDGEN_T" >> $GITHUB_ENV
           echo "ARTCRAFT_BUILD_TOOLS_VERSION=35.0.0" >> $GITHUB_ENV
 
+      - name: Collect successful app APKs for catalog
+        if: needs.prepare.outputs.has_apps == 'true' || needs.prepare.outputs.keep_going == 'true'
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          path: successful-apks
+          pattern: '*-apk'
+          merge-multiple: true
+
+      - name: Filter launcher catalog to successful apps
+        if: needs.prepare.outputs.has_apps == 'true' || needs.prepare.outputs.keep_going == 'true'
+        run: |
+          python3 - <<'PY'
+          import json, pathlib, re
+          catalog_path = pathlib.Path("launcher/apps/artcraft-launcher-android/app-catalog.json")
+          apk_dir = pathlib.Path("successful-apks")
+          keep = set()
+          if apk_dir.is_dir():
+              for apk in apk_dir.glob("*.apk"):
+                  name = apk.name
+                  if name.startswith("Artcraft-launcher"):
+                      continue
+                  # output names look like photocraft-1.2.3.apk or photocraft-1.2.3-x86_64.apk
+                  m = re.match(r"^([a-z0-9]+)-", name)
+                  if m:
+                      keep.add(m.group(1))
+          cat = json.loads(catalog_path.read_text())
+          if keep:
+              before = len(cat.get("official_apps", [])) + len(cat.get("community_apps", []))
+              cat["official_apps"] = [a for a in cat.get("official_apps", []) if a.get("id") in keep]
+              cat["community_apps"] = [a for a in cat.get("community_apps", []) if a.get("id") in keep]
+              after = len(cat["official_apps"]) + len(cat["community_apps"])
+              catalog_path.write_text(json.dumps(cat, indent=2) + "\n")
+              print(f"Filtered catalog {before} -> {after} apps: {sorted(keep)}")
+          else:
+              print("No suite APKs downloaded; leaving full catalog")
+          PY
+
       - name: Build Android Launcher
         env:
           PROFILE: ${{ github.event.inputs.mode || 'release' }}
           RELEASE_BUILD: ${{ github.event.inputs.release_build || '0' }}
           ANDROID_ABIS: ${{ needs.prepare.outputs.android_abis }}
           APK_ABI_MODE: ${{ needs.prepare.outputs.apk_abi_mode }}
-          ARTCRAFT_KEYSTORE: ${{ hashFiles('keys/artcraft-builder.jks') != '' && format('{0}/keys/artcraft-builder.jks', github.workspace) || '' }}
-          ARTCRAFT_KEYSTORE_PASSWORD: ${{ secrets.ARTCRAFT_KEYSTORE_PASSWORD || secrets.KEYSTORE_PASSWORD }}
-          ARTCRAFT_KEY_ALIAS: ${{ secrets.ARTCRAFT_KEY_ALIAS || secrets.KEY_ALIAS }}
-          ARTCRAFT_KEY_PASSWORD: ${{ secrets.ARTCRAFT_KEY_PASSWORD || secrets.KEY_PASSWORD || secrets.ARTCRAFT_KEYSTORE_PASSWORD || secrets.KEYSTORE_PASSWORD }}
+          # Signing comes from Restore Signing Keystore -> GITHUB_ENV (secrets or keys/.keystore-password).
         run: |
           ./build-launcher.sh
 

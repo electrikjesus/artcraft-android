@@ -45,6 +45,13 @@ ANDROID_ABIS=x86_64 ./scripts/build_all_apps.sh --fifo --with-launcher
 Pushing tags `x86-*` / `bliss-*` also builds `x86_64` and publishes a prerelease.
 Note: `workflow_dispatch` input UI is taken from the workflow file on the **default branch**.
 
+## Per-app patch queues
+
+When an app needs source overrides for Android or a specific ABI, drop
+`git format-patch` files under `patches/<app>/common/` and/or
+`patches/<app>/x86_64/` (see `patches/README.md`). `build.sh` applies them
+after checkout via `lib/apply_app_patches.sh`.
+
 ## Outputs
 
 - `…-arm64-v8a.apk` — single-ABI arm64

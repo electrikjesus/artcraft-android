@@ -203,6 +203,9 @@ init_toolchain
 # 3. Source tree fetch and checkout
 checkout_app_source
 
+# 3b. Per-app ABI / Android format-patch queues (patches/<app>/{common,<abi>}/)
+bash "$ROOT/lib/apply_app_patches.sh" "$ROOT/$SRC" "$APP" "$TITLE"
+
 # 4. Source repairs and modifications
 python3 "$ROOT/lib/upstream_patches.py" "$ROOT/$SRC" "$APP" "$TITLE"
 bash "$ROOT/lib/scrolling.sh" "$ROOT/$SRC" "$APP" "$TITLE"
